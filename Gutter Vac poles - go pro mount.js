@@ -1,5 +1,5 @@
 // =====================================================================
-//  Torvio split pole clamp with GoPro mount - v7
+//  Torvio split pole clamp with GoPro mount - v11
 //  Built from your pasted file. ONLY these three things changed:
 //    1. Flange sticks out less (9.5 -> 8.0 mm past the bolt hole) and the
 //       corners are R3 (was R2.5). Bolt hole, nut pocket, slit, flange
@@ -24,6 +24,16 @@
 //      where the hinge block meets the ring now have a proper fillet
 //      (hinge_fillet_radius, default 6), including the sockets that wrap the
 //      other half's knuckle, which had a sharp corner in v5 and v6.
+//  v8: round recess for the screw head on each flange, on the face opposite the
+//      nut (flange_head_d 10 mm, flange_head_depth 0.5 mm, 0 = none).
+//  v9: that recess is now 1.0 mm deep.
+//  v10: the long top and bottom edges of the flange (front view, along its
+//      length) are now R3, the same as the end corners (flange_edge_radius = 3).
+//      The flange, its R8 end and the fillet where it meets the ring are built
+//      as one smooth shape so the R3 edge runs into the ring with no step.
+//  v11: removed the step line where the flange meets the ring. The R3 edge now
+//      tapers smoothly down to the ring's own edge radius over the last
+//      flange_edge_taper mm before the ring, so it meets the ring rim flush.
 //  Built so there are no seams: the lockup and text sink into the wall, the
 //  ribs are left standing when the bore is cut (one cut, no join), and the
 //  flange runs through the bore wall before the bore is cut.
@@ -42,6 +52,8 @@ flange_end_radius = 8;      // [0:0.5:11]  radius of the flange end edges, top a
 clamp_screw_d    = 5.5;     // [2.5:0.1:8]  M5 clearance hole
 nut_trap         = true;    // [true,false]
 nut_side         = -1;      // [-1:Bottom (-Y GoPro side), 1:Top (+Y text side)]  face the nut pocket is on
+flange_head_depth = 1.0;    // [0:0.1:3]    depth of the round recess for the screw head, on the face opposite the nut (0 = none)
+flange_head_d    = 10.0;    // [8:0.1:14]   its diameter (9.5 mm button head + 0.5), same as the hinge recess
 nut_size         = 8.4;     // [5:0.1:14]  pocket flat-to-flat (M5 nut is 8 mm)
 nut_depth        = 4.8;     // [1.5:0.1:8] thickness of a plain M5 nut - measure yours
 nut_backing      = 2.0;     // [1:0.5:4]   minimum material between slit and nut pocket
@@ -52,7 +64,8 @@ split_gap = 2.0;            // [0.5:0.5:4]
 
 /* [Edge softening] */
 ring_edge_radius    = 1.0;  // [0:0.5:2]  rounds ring, pad and fillet edges
-flange_edge_radius  = 1.0;  // [0:0.5:2]  keep equal to ring_edge_radius for a seamless blend
+flange_edge_radius  = 3.0;  // [0:0.5:5]  radius of the flange's long top and bottom edges. 3 = same as corner_radius, so every flange edge matches (hinge block edges use ring_edge_radius)
+flange_edge_taper   = 7.0;  // [0:1:12]  length over which the flange edge radius tapers to the ring's edge radius at the ring (removes the join line)
 fillet_radius       = 3.0;  // [0:0.5:8]  blends flanges into the ring (auto-limited to clear the bolt head)
 gopro_fillet_radius = 3.0;  // [0:0.5:8]  blends GoPro pad into the ring (0 = off)
 
@@ -180,7 +193,7 @@ difference() {
         if (!hinge_enable) mirror([1, 0, 0]) translate([0, 0, collar_height/2]) rounded_flange();
 
         // Fillets where the flanges meet the ring
-        if (fillet_radius > 0)
+        if (fillet_radius > 0 && flange_end_radius <= 0)      // (smooth flanges carry their own fillet)
             for (mx = [0, 1]) if (!hinge_enable || mx == 0) mirror([mx, 0, 0])
                 fillet_pair(flange_w/2, fillet_radius, flange_flat_end, ring_edge_radius);
 
@@ -231,6 +244,11 @@ difference() {
                     rotate([90, 0, 0])
                         cylinder(d = nut_af, h = nut_depth + 0.4, $fn = 6, center = true);
             }
+            // Round recess for the screw head, on the face opposite the nut
+            if (flange_head_depth > 0)
+                translate([0, -nut_side * (flange_w/2 + 0.25 - flange_head_depth/2), 0])
+                    rotate([90, 0, 0])
+                        cylinder(d = flange_head_d, h = flange_head_depth + 0.5, center = true, $fn = 96);
         }
     }
 }
@@ -291,7 +309,7 @@ module rounded_post(r, h, e) {
 // inside the bore, the outer end is flange_reach past the bolt hole.
 module rounded_flange() {
     e  = min(flange_edge_radius, corner_radius / 2);
-    if (flange_end_radius > 0) smooth_flange(max(e, 0.05));
+    if (flange_end_radius > 0) smooth_flange(max(flange_edge_radius, 0.05));
     else {
         xa = flange_x_in + corner_radius;                 // post centres, inner end
         xb = hole_x + flange_reach - corner_radius;       // post centres, outer end
@@ -307,34 +325,68 @@ module rounded_flange() {
     }
 }
 
-// Flange with the end edges rounded by flange_end_radius (front view) AND the
-// vertical corners rounded by corner_radius (top view), every edge softened by
-// e. Built as one smooth solid: the two rounded outlines are intersected, shrunk
-// by e, then grown back by e with a sphere, which also rounds the creases where the
-// two outlines meet, so there are no sharp lines anywhere.
+// Grows its children by e in every direction with a sphere (rounds every edge by e)
+module soft(e) {
+    minkowski() { children(); sphere(r = e, $fn = 24); }
+}
+
+// Flange with every edge rounded: the long top and bottom edges and all the way
+// round by flange_edge_radius e, the end edges (front view) by flange_end_radius,
+// the vertical corners (top view) by corner_radius. The concave fillet that blends
+// the flange into the ring is part of the same shape, so the rounded edge runs
+// straight into the ring with no step or groove.
+// How: the outline is shrunk by e, then grown back with a sphere of radius e.
+// Growing a union of pieces is the same as growing each piece and joining them,
+// so the fillet is cut into thin wedge pieces, each grown separately and joined.
 module smooth_flange(e) {
-    H  = collar_height;
-    xa = flange_x_in + e;                         // core, inner end
-    xb = hole_x + flange_reach - e;               // core, outer end
-    hw = flange_w/2 - e;                          // core half width
-    rc = max(corner_radius - e, 0.05);            // plan corner radius of the core
-    rr = min(flange_end_radius, H/2) - e;         // end radius of the core
-    minkowski() {
-        hull() intersection() {
-            // top view outline, extruded up and down
-            linear_extrude(height = H - 2*e, center = true)
-                hull() {
-                    for (y = [-1, 1]) translate([xb - rc, y*(hw - rc)]) circle(r = rc, $fn = 48);
-                    translate([xa, -hw]) square([1, 2*hw]);
-                }
-            // front view outline (rounded end edges), extruded across the width
-            rotate([90, 0, 0]) linear_extrude(height = 2*hw, center = true)
-                hull() {
-                    for (z = [-1, 1]) translate([xb - rr, z*(H/2 - e - rr)]) circle(r = rr, $fn = 96);
-                    translate([xa, -(H/2 - e)]) square([1, H - 2*e]);
-                }
-        }
-        sphere(r = e, $fn = 24);
+    H   = collar_height;
+    e1  = max(min(ring_edge_radius, e), 0.05);    // edge radius at the ring
+    hwf = flange_w/2;
+    Rmax = (flange_flat_end*flange_flat_end + hwf*hwf - outer_r*outer_r) / (2 * (outer_r - hwf));
+    Re   = min(fillet_radius, Rmax);
+    cxf  = (Re > 0) ? sqrt(pow(outer_r + Re, 2) - pow(hwf + Re, 2)) : flange_x_in + 5;   // where the fillet starts on the flange side
+    xr   = cxf;                                   // taper finishes here (edge radius = e1)
+    xt   = xr + flange_edge_taper;                // taper starts here (edge radius = e)
+    // the flange: a convex loft from the R(e) section at xt to the R(e1) section at xr
+    hull() {
+        intersection() { flange_core(e);  translate([xt, -50, -50]) cube([200, 100, 100]); }
+        intersection() { flange_core(e1); translate([-50, -50, -50]) cube([50 + xr, 100, 100]); }
+    }
+    // the concave fillet between the flange and the ring (both sides), edge radius e1
+    if (Re > 0) {
+        cyf = hwf + Re;
+        ra  = Re + e1;                                           // the same arc on the shrunk outline
+        a0  = -90;
+        a1  = atan2(cyf, cxf) - 180;                             // points at the ring centre
+        n   = 10;
+        for (my = [0, 1]) mirror([0, my, 0])
+            for (i = [0 : n - 1]) {
+                p0 = [cxf + ra*cos(a0 + (a1 - a0)*i/n),       cyf + ra*sin(a0 + (a1 - a0)*i/n)];
+                p1 = [cxf + ra*cos(a0 + (a1 - a0)*(i+1)/n),   cyf + ra*sin(a0 + (a1 - a0)*(i+1)/n)];
+                soft(e1) linear_extrude(height = H - 2*e1, center = true) polygon([[0, 0], p0, p1]);
+            }
+    }
+}
+
+// The flange body (before the fillet) with all edges rounded by e
+module flange_core(e) {
+    H   = collar_height;
+    xa  = flange_x_in + e;                        // core, inner end
+    xb  = hole_x + flange_reach - e;              // core, outer end
+    hw  = flange_w/2 - e;                         // core half width
+    rc  = max(corner_radius - e, 0.05);           // plan corner radius of the core
+    rr  = max(min(flange_end_radius, H/2) - e, 0.05);   // end radius of the core
+    soft(e) intersection() {
+        linear_extrude(height = H - 2*e, center = true)
+            hull() {
+                for (y = [-1, 1]) translate([xb - rc, y*(hw - rc)]) circle(r = rc, $fn = 48);
+                translate([xa, -hw]) square([1, 2*hw]);
+            }
+        rotate([90, 0, 0]) linear_extrude(height = 2*hw, center = true)
+            hull() {
+                for (z = [-1, 1]) translate([xb - rr, z*(H/2 - e - rr)]) circle(r = rr, $fn = 96);
+                translate([xa, -(H/2 - e)]) square([1, H - 2*e]);
+            }
     }
 }
 
